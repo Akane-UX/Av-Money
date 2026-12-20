@@ -18,6 +18,11 @@ data class CategoryItem(
     val sortOrder: Int = 0
 )
 
+enum class EntryType(val label: String) {
+    EXPENSE("Pengeluaran"),
+    INCOME("Pemasukan")
+}
+
 data class ExpenseItem(
     val id: Long = 0L,
     val categoryId: String,
@@ -26,7 +31,8 @@ data class ExpenseItem(
     val note: String,
     val sourceApp: String = "Manual",
     val timestamp: Long = System.currentTimeMillis(),
-    val isAutoCaptured: Boolean = false
+    val isAutoCaptured: Boolean = false,
+    val entryType: EntryType = EntryType.EXPENSE
 )
 
 enum class TransactionType(val label: String) {

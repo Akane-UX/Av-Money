@@ -61,17 +61,22 @@ object WaitingRoomNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = when (pending.confidence) {
-            ClassificationConfidence.HIGH, ClassificationConfidence.MEDIUM ->
+        val title = when {
+            pending.type == com.akane.avmoney.data.TransactionType.INCOME ->
+                "Pemasukan $formattedAmount (${pending.sourceAppName})"
+            pending.confidence == ClassificationConfidence.HIGH || pending.confidence == ClassificationConfidence.MEDIUM ->
                 "Transaksi $formattedAmount (${pending.sourceAppName})"
-            ClassificationConfidence.AMBIGUOUS ->
+            else ->
                 "${pending.type.label} $formattedAmount — Perlu Kategori"
         }
 
-        val body = if (pending.suggestedCategoryName != null) {
-            "${pending.merchantName} terdeteksi. Masukkan ke \"${pending.suggestedCategoryName}\" atau pilih kategori lain?"
-        } else {
-            "${pending.merchantName} masuk Ruang Tunggu. Mau dimasukkan ke pengeluaran yang mana?"
+        val body = when {
+            pending.type == com.akane.avmoney.data.TransactionType.INCOME ->
+                "Dana masuk (${pending.merchantName}) di Ruang Tunggu. Mau dimasukkan ke kategori mana?"
+            pending.suggestedCategoryName != null ->
+                "${pending.merchantName} terdeteksi. Masukkan ke \"${pending.suggestedCategoryName}\" atau pilih kategori lain?"
+            else ->
+                "${pending.merchantName} masuk Ruang Tunggu. Mau dimasukkan ke pengeluaran yang mana?"
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)

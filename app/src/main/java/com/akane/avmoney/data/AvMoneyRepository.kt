@@ -75,23 +75,113 @@ class AvMoneyRepository private constructor(context: Context) {
         emitToast("Anggaran ${formatRupiah(initialBalance)} siap dipantau", ToastLevel.SUCCESS)
     }
 
-    fun addManualExpense(categoryId: String, amount: Long, note: String) {
-        val cat = _categories.value.firstOrNull { it.id == categoryId } ?: return
+    fun getCategoryEffectiveBudget(category: CategoryItem, entries: List<ExpenseItem> = _expenses.value): Long {
+        val catIncome = entries
+            .filter { it.categoryId == category.id && it.entryType == EntryType.INCOME }
+            .sumOf { it.amount }
+        return category.allocated + catIncome
+    }
+
+    fun getCategorySpent(categoryId: String, entries: List<ExpenseItem> = _expenses.value): Long {
+        return entries
+            .filter { it.categoryId == categoryId && it.entryType == EntryType.EXPENSE }
+            .sumOf { it.amount }
+    }
+
+    fun getCategoryRemaining(category: CategoryItem, entries: List<ExpenseItem> = _expenses.value): Long {
+        return getCategoryEffectiveBudget(category, entries) - getCategorySpent(category.id, entries)
+    }
+
+    fun getTotalIncome(entries: List<ExpenseItem> = _expenses.value): Long {
+        return entries.filter { it.entryType == EntryType.INCOME }.sumOf { it.amount }
+    }
+
+    fun getTotalSpent(entries: List<ExpenseItem> = _expenses.value): Long {
+        return entries.filter { it.entryType == EntryType.EXPENSE }.sumOf { it.amount }
+    }
+
+    fun getTotalRemaining(
+        config: BudgetConfig = _budgetConfig.value,
+        entries: List<ExpenseItem> = _expenses.value
+    ): Long {
+        return config.initialBalance + getTotalIncome(entries) - getTotalSpent(entries)
+    }
+
+    fun addManualTransaction(
+        categoryId: String,
+        amount: Long,
+        note: String,
+        entryType: EntryType = EntryType.EXPENSE
+    ): Boolean {
+        if (amount <= 0L) {
+            emitToast("Nominal harus lebih dari Rp 0", ToastLevel.WARNING)
+            return false
+        }
+        val cat = _categories.value.firstOrNull { it.id == categoryId } ?: return false
+
+        if (entryType == EntryType.EXPENSE) {
+            val catRemaining = getCategoryRemaining(cat)
+            if (amount > catRemaining) {
+                emitToast(
+                    "Ditolak! Sisa ${cat.name} hanya ${formatRupiah(catRemaining.coerceAtLeast(0L))}",
+                    ToastLevel.ERROR
+                )
+                return false
+            }
+            val totalRemaining = getTotalRemaining()
+            if (amount > totalRemaining) {
+                emitToast(
+                    "Ditolak! Total saldo tersisa hanya ${formatRupiah(totalRemaining.coerceAtLeast(0L))}",
+                    ToastLevel.ERROR
+                )
+                return false
+            }
+        }
+
         val item = ExpenseItem(
             categoryId = cat.id,
             categoryName = cat.name,
             amount = amount,
-            note = note.ifBlank { cat.name },
+            note = note.ifBlank { if (entryType == EntryType.INCOME) "Pemasukan ${cat.name}" else cat.name },
             sourceApp = "Manual",
             timestamp = System.currentTimeMillis(),
-            isAutoCaptured = false
+            isAutoCaptured = false,
+            entryType = entryType
         )
         db.insertExpense(item)
         _expenses.value = db.getExpenses()
-        checkCategoryThresholdAndToast(cat, amount)
+        if (entryType == EntryType.INCOME) {
+            emitToast("Pemasukan +${formatRupiah(amount)} masuk ke ${cat.name}", ToastLevel.SUCCESS)
+        } else {
+            checkCategoryThresholdAndToast(cat, amount)
+        }
+        return true
+    }
+
+    fun addManualExpense(categoryId: String, amount: Long, note: String): Boolean {
+        return addManualTransaction(categoryId, amount, note, EntryType.EXPENSE)
     }
 
     fun deleteExpense(id: Long) {
+        val target = _expenses.value.firstOrNull { it.id == id } ?: return
+        if (target.entryType == EntryType.INCOME) {
+            val cat = _categories.value.firstOrNull { it.id == target.categoryId }
+            if (cat != null) {
+                val afterCatRemaining = getCategoryRemaining(cat) - target.amount
+                if (afterCatRemaining < 0L) {
+                    emitToast(
+                        "Tidak bisa hapus pemasukan: sisa ${cat.name} akan minus",
+                        ToastLevel.ERROR
+                    )
+                    return
+                }
+            }
+            val afterTotalRemaining = getTotalRemaining() - target.amount
+            if (afterTotalRemaining < 0L) {
+                emitToast("Tidak bisa hapus pemasukan: total saldo akan minus", ToastLevel.ERROR)
+                return
+            }
+        }
         db.deleteExpense(id)
         _expenses.value = db.getExpenses()
         emitToast("Riwayat transaksi dihapus", ToastLevel.INFO)
@@ -151,13 +241,38 @@ class AvMoneyRepository private constructor(context: Context) {
         categoryId: String,
         customNote: String? = null,
         customAmount: Long? = null,
-        rememberMerchant: Boolean = false
+        rememberMerchant: Boolean = false,
+        entryType: EntryType? = null
     ): Boolean {
         val pending = db.getPendingById(pendingId) ?: return false
         if (pending.status != PendingStatus.PENDING) return false
-        val cat = db.getCategories().firstOrNull { it.id == categoryId } ?: return false
+        val currentCats = db.getCategories()
+        val cat = currentCats.firstOrNull { it.id == categoryId } ?: return false
 
+        val finalType = entryType ?: if (pending.type == TransactionType.INCOME) EntryType.INCOME else EntryType.EXPENSE
         val finalAmount = (customAmount ?: pending.amount).coerceAtLeast(1L)
+        val currentEntries = db.getExpenses()
+        val currentConfig = db.getBudgetConfig()
+
+        if (finalType == EntryType.EXPENSE) {
+            val catRemaining = getCategoryRemaining(cat, currentEntries)
+            if (finalAmount > catRemaining) {
+                emitToast(
+                    "Ditolak! Sisa ${cat.name} hanya ${formatRupiah(catRemaining.coerceAtLeast(0L))}",
+                    ToastLevel.ERROR
+                )
+                return false
+            }
+            val totalRemaining = getTotalRemaining(currentConfig, currentEntries)
+            if (finalAmount > totalRemaining) {
+                emitToast(
+                    "Ditolak! Total saldo tersisa hanya ${formatRupiah(totalRemaining.coerceAtLeast(0L))}",
+                    ToastLevel.ERROR
+                )
+                return false
+            }
+        }
+
         val finalNote = customNote?.takeIf { it.isNotBlank() } ?: pending.merchantName.ifBlank { pending.rawTitle }
 
         db.insertExpense(
@@ -168,7 +283,8 @@ class AvMoneyRepository private constructor(context: Context) {
                 note = finalNote,
                 sourceApp = pending.sourceAppName,
                 timestamp = pending.createdAt,
-                isAutoCaptured = true
+                isAutoCaptured = true,
+                entryType = finalType
             )
         )
         db.updatePendingStatus(pendingId, PendingStatus.CONFIRMED)
@@ -184,7 +300,11 @@ class AvMoneyRepository private constructor(context: Context) {
         }
 
         refreshAll()
-        checkCategoryThresholdAndToast(cat, finalAmount)
+        if (finalType == EntryType.INCOME) {
+            emitToast("Pemasukan +${formatRupiah(finalAmount)} masuk ke ${cat.name}", ToastLevel.SUCCESS)
+        } else {
+            checkCategoryThresholdAndToast(cat, finalAmount)
+        }
         return true
     }
 
@@ -226,15 +346,13 @@ class AvMoneyRepository private constructor(context: Context) {
     }
 
     private fun checkCategoryThresholdAndToast(category: CategoryItem, justSpent: Long) {
-        val totalSpentInCat = _expenses.value
-            .filter { it.categoryId == category.id }
-            .sumOf { it.amount }
-        val remaining = category.allocated - totalSpentInCat
-        val pct = if (category.allocated > 0) (remaining.toDouble() / category.allocated.toDouble()) * 100.0 else 0.0
+        val effectiveBudget = getCategoryEffectiveBudget(category)
+        val remaining = getCategoryRemaining(category)
+        val pct = if (effectiveBudget > 0) (remaining.toDouble() / effectiveBudget.toDouble()) * 100.0 else 0.0
 
         when {
-            remaining < 0 -> emitToast(
-                "Defisit! ${category.name} minus ${formatRupiah(-remaining)}",
+            remaining <= 0L -> emitToast(
+                "Budget ${category.name} habis (Rp 0 tersisa)",
                 ToastLevel.ERROR
             )
             pct <= 15.0 -> emitToast(

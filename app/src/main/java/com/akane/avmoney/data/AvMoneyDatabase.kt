@@ -50,7 +50,8 @@ class AvMoneyDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
                 note TEXT NOT NULL,
                 source_app TEXT NOT NULL,
                 timestamp INTEGER NOT NULL,
-                is_auto_captured INTEGER NOT NULL DEFAULT 0
+                is_auto_captured INTEGER NOT NULL DEFAULT 0,
+                entry_type TEXT NOT NULL DEFAULT 'EXPENSE'
             )
             """.trimIndent()
         )
@@ -122,7 +123,9 @@ class AvMoneyDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Initial version 1
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE expenses ADD COLUMN entry_type TEXT NOT NULL DEFAULT 'EXPENSE'")
+        }
     }
 
     fun getBudgetConfig(): BudgetConfig {
@@ -198,7 +201,13 @@ class AvMoneyDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
     fun getExpenses(): List<ExpenseItem> {
         val result = mutableListOf<ExpenseItem>()
         readableDatabase.rawQuery("SELECT * FROM expenses ORDER BY timestamp DESC, id DESC", null).use { c ->
+            val entryTypeIdx = c.getColumnIndex("entry_type")
             while (c.moveToNext()) {
+                val parsedType = if (entryTypeIdx >= 0 && !c.isNull(entryTypeIdx)) {
+                    runCatching { EntryType.valueOf(c.getString(entryTypeIdx)) }.getOrDefault(EntryType.EXPENSE)
+                } else {
+                    EntryType.EXPENSE
+                }
                 result.add(
                     ExpenseItem(
                         id = c.getLong(c.getColumnIndexOrThrow("id")),
@@ -208,7 +217,8 @@ class AvMoneyDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
                         note = c.getString(c.getColumnIndexOrThrow("note")),
                         sourceApp = c.getString(c.getColumnIndexOrThrow("source_app")),
                         timestamp = c.getLong(c.getColumnIndexOrThrow("timestamp")),
-                        isAutoCaptured = c.getInt(c.getColumnIndexOrThrow("is_auto_captured")) == 1
+                        isAutoCaptured = c.getInt(c.getColumnIndexOrThrow("is_auto_captured")) == 1,
+                        entryType = parsedType
                     )
                 )
             }
@@ -225,6 +235,7 @@ class AvMoneyDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
             put("source_app", item.sourceApp)
             put("timestamp", item.timestamp)
             put("is_auto_captured", if (item.isAutoCaptured) 1 else 0)
+            put("entry_type", item.entryType.name)
         }
         return writableDatabase.insert("expenses", null, cv)
     }
@@ -404,6 +415,6 @@ class AvMoneyDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, nul
 
     companion object {
         private const val DB_NAME = "av_money.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }

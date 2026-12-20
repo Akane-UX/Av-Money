@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.akane.avmoney.data.AvMoneyRepository
 import com.akane.avmoney.data.BudgetConfig
 import com.akane.avmoney.data.CategoryItem
+import com.akane.avmoney.data.EntryType
 import com.akane.avmoney.data.ExpenseItem
 import com.akane.avmoney.data.PendingTransaction
 import com.akane.avmoney.ui.components.AvIcons
@@ -60,19 +60,32 @@ fun DashboardScreen(
     isListenerEnabled: Boolean,
     onOpenWaitingRoom: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
-    onAddExpense: (categoryId: String, amount: Long, note: String) -> Unit,
+    onAddTransaction: (categoryId: String, amount: Long, note: String, entryType: EntryType) -> Boolean,
     onDeleteExpense: (Long) -> Unit
 ) {
     val colors = LocalAvColors.current
-    val totalSpent = expenses.sumOf { it.amount }
-    val remaining = config.initialBalance - totalSpent
-    val mainProgress = if (config.initialBalance > 0) {
-        (remaining.toFloat() / config.initialBalance.toFloat()).coerceIn(0f, 1f)
+    val totalIncome = expenses.filter { it.entryType == EntryType.INCOME }.sumOf { it.amount }
+    val totalSpent = expenses.filter { it.entryType == EntryType.EXPENSE }.sumOf { it.amount }
+    val effectiveTotalBudget = config.initialBalance + totalIncome
+    val remaining = (effectiveTotalBudget - totalSpent).coerceAtLeast(0L)
+    val mainProgress = if (effectiveTotalBudget > 0) {
+        (remaining.toFloat() / effectiveTotalBudget.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
+    var selectedEntryType by remember { mutableStateOf(EntryType.EXPENSE) }
     var amountInput by remember { mutableStateOf("") }
     var selectedCatId by remember(categories) { mutableStateOf(categories.firstOrNull()?.id ?: "") }
     var noteInput by remember { mutableStateOf("") }
+
+    val selectedCat = categories.firstOrNull { it.id == selectedCatId }
+    val selectedCatRemaining = if (selectedCat != null) {
+        val catInc = expenses.filter { it.categoryId == selectedCat.id && it.entryType == EntryType.INCOME }.sumOf { it.amount }
+        val catExp = expenses.filter { it.categoryId == selectedCat.id && it.entryType == EntryType.EXPENSE }.sumOf { it.amount }
+        (selectedCat.allocated + catInc - catExp).coerceAtLeast(0L)
+    } else 0L
+    val typedAmount = parseDigitsToLong(amountInput)
+    val exceedsCategoryBudget = selectedEntryType == EntryType.EXPENSE && typedAmount > 0L && typedAmount > selectedCatRemaining
+    val exceedsTotalBudget = selectedEntryType == EntryType.EXPENSE && typedAmount > 0L && typedAmount > remaining
 
     Column(
         modifier = Modifier
@@ -80,7 +93,7 @@ fun DashboardScreen(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Live Waiting Room Banner (when pending transactions exist)
+        // 1. Live Waiting Room Banner
         if (pendingTransactions.isNotEmpty()) {
             Row(
                 modifier = Modifier
@@ -120,7 +133,7 @@ fun DashboardScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Tap untuk pilih kategori atau konfirmasi cepat",
+                            text = "Tap untuk pilih kategori (Pengeluaran / Pemasukan)",
                             color = colors.textSecondary,
                             fontSize = 11.sp
                         )
@@ -135,7 +148,7 @@ fun DashboardScreen(
             }
         }
 
-        // 2. Notification Access Prompt Banner (if not enabled yet)
+        // 2. Notification Access Prompt Banner
         if (!isListenerEnabled) {
             Row(
                 modifier = Modifier
@@ -187,7 +200,7 @@ fun DashboardScreen(
             }
         }
 
-        // 3. Bento Hero Card — Total Saldo Tersisa & Total Terpakai
+        // 3. Bento Hero Card — Total Saldo Tersisa, Terpakai & Pemasukan
         GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = 26.dp, padding = 22.dp) {
             Text(
                 text = "TOTAL SALDO TERSISA (${config.period.uppercase()})",
@@ -199,7 +212,7 @@ fun DashboardScreen(
             Spacer(Modifier.height(6.dp))
             Text(
                 text = AvMoneyRepository.formatRupiah(remaining),
-                color = if (remaining < 0) colors.danger else colors.textPrimary,
+                color = if (remaining <= 0L) colors.danger else colors.textPrimary,
                 fontSize = 34.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.8).sp
@@ -215,7 +228,7 @@ fun DashboardScreen(
                     .border(1.dp, colors.border, CircleShape)
             ) {
                 val barColor = when {
-                    remaining <= 0 || mainProgress <= 0.15f -> colors.danger
+                    remaining <= 0L || mainProgress <= 0.15f -> colors.danger
                     mainProgress <= 0.40f -> colors.warning
                     else -> colors.progressFill
                 }
@@ -249,23 +262,31 @@ fun DashboardScreen(
                     Text(
                         text = AvMoneyRepository.formatRupiah(totalSpent),
                         color = colors.textPrimary,
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "ANGGARAN AWAL",
+                        text = if (totalIncome > 0L) "TOTAL BUDGET (+MASUK)" else "ANGGARAN AWAL",
                         color = colors.textMuted,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = AvMoneyRepository.formatRupiah(config.initialBalance),
+                        text = AvMoneyRepository.formatRupiah(effectiveTotalBudget),
                         color = colors.textSecondary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
                     )
+                    if (totalIncome > 0L) {
+                        Text(
+                            text = "+${AvMoneyRepository.formatRupiah(totalIncome)} pemasukan",
+                            color = colors.success,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
@@ -291,11 +312,17 @@ fun DashboardScreen(
             Spacer(Modifier.height(14.dp))
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 categories.forEach { cat ->
-                    val spentInCat = expenses.filter { it.categoryId == cat.id }.sumOf { it.amount }
-                    val left = cat.allocated - spentInCat
-                    val ratio = if (cat.allocated > 0) (left.toFloat() / cat.allocated.toFloat()).coerceIn(0f, 1f) else 0f
+                    val incomeInCat = expenses
+                        .filter { it.categoryId == cat.id && it.entryType == EntryType.INCOME }
+                        .sumOf { it.amount }
+                    val spentInCat = expenses
+                        .filter { it.categoryId == cat.id && it.entryType == EntryType.EXPENSE }
+                        .sumOf { it.amount }
+                    val effectiveBudget = cat.allocated + incomeInCat
+                    val left = (effectiveBudget - spentInCat).coerceAtLeast(0L)
+                    val ratio = if (effectiveBudget > 0) (left.toFloat() / effectiveBudget.toFloat()).coerceIn(0f, 1f) else 0f
                     val barColor = when {
-                        left < 0 || ratio <= 0.15f -> colors.danger
+                        left <= 0L || ratio <= 0.15f -> colors.danger
                         ratio <= 0.40f -> colors.warning
                         else -> colors.progressFill
                     }
@@ -330,7 +357,7 @@ fun DashboardScreen(
                             }
                             Text(
                                 text = AvMoneyRepository.formatRupiah(left),
-                                color = if (left < 0) colors.danger else colors.textPrimary,
+                                color = if (left <= 0L) colors.danger else colors.textPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -362,8 +389,12 @@ fun DashboardScreen(
                                 fontSize = 11.sp
                             )
                             Text(
-                                text = "Budget ${AvMoneyRepository.formatRupiah(cat.allocated)}",
-                                color = colors.textMuted,
+                                text = if (incomeInCat > 0L) {
+                                    "Budget ${AvMoneyRepository.formatRupiah(effectiveBudget)} (+${AvMoneyRepository.formatRupiah(incomeInCat)})"
+                                } else {
+                                    "Budget ${AvMoneyRepository.formatRupiah(effectiveBudget)}"
+                                },
+                                color = if (incomeInCat > 0L) colors.success else colors.textMuted,
                                 fontSize = 11.sp
                             )
                         }
@@ -372,14 +403,55 @@ fun DashboardScreen(
             }
         }
 
-        // 5. Bento Card — Catat Pengeluaran Manual
+        // 5. Bento Card — Catat Pengeluaran / Pemasukan Manual (dengan Proteksi Minus)
         GlassPanel(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = "Catat Pengeluaran",
-                color = colors.textPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (selectedEntryType == EntryType.INCOME) "Catat Pemasukan" else "Catat Pengeluaran",
+                    color = colors.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+
+            // Mode Switcher: Pengeluaran (-) vs Pemasukan (+)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.border, RoundedCornerShape(14.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                EntryType.entries.forEach { mode ->
+                    val active = selectedEntryType == mode
+                    val activeBg = if (mode == EntryType.INCOME) colors.success.copy(alpha = 0.2f) else colors.pillAccentBg
+                    val activeFg = if (mode == EntryType.INCOME) colors.success else colors.pillAccentFg
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (active) activeBg else colors.surface)
+                            .clickable { selectedEntryType = mode }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (mode == EntryType.INCOME) "+ Pemasukan" else "- Pengeluaran",
+                            color = if (active) activeFg else colors.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.height(12.dp))
 
             OutlinedTextField(
@@ -394,12 +466,33 @@ fun DashboardScreen(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = colors.inputBg,
                     unfocusedContainerColor = colors.inputBg,
-                    focusedBorderColor = colors.textSecondary,
-                    unfocusedBorderColor = colors.borderStrong,
+                    focusedBorderColor = if (exceedsCategoryBudget || exceedsTotalBudget) colors.danger else colors.textSecondary,
+                    unfocusedBorderColor = if (exceedsCategoryBudget || exceedsTotalBudget) colors.danger else colors.borderStrong,
                     focusedTextColor = colors.textPrimary,
                     unfocusedTextColor = colors.textPrimary
                 )
             )
+
+            if (selectedCat != null && selectedEntryType == EntryType.EXPENSE) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = when {
+                        exceedsCategoryBudget -> "Melebihi sisa ${selectedCat.name} (${AvMoneyRepository.formatRupiah(selectedCatRemaining)}) — tidak bisa minus"
+                        exceedsTotalBudget -> "Melebihi total saldo tersisa (${AvMoneyRepository.formatRupiah(remaining)}) — tidak bisa minus"
+                        else -> "Tersedia di ${selectedCat.name}: ${AvMoneyRepository.formatRupiah(selectedCatRemaining)}"
+                    },
+                    color = if (exceedsCategoryBudget || exceedsTotalBudget) colors.danger else colors.textMuted,
+                    fontSize = 11.sp,
+                    fontWeight = if (exceedsCategoryBudget || exceedsTotalBudget) FontWeight.SemiBold else FontWeight.Normal
+                )
+            } else if (selectedCat != null && selectedEntryType == EntryType.INCOME) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Pemasukan akan menambah saldo & alokasi kategori ${selectedCat.name}",
+                    color = colors.success,
+                    fontSize = 11.sp
+                )
+            }
 
             Spacer(Modifier.height(10.dp))
             FlowRow(
@@ -434,7 +527,13 @@ fun DashboardScreen(
             OutlinedTextField(
                 value = noteInput,
                 onValueChange = { noteInput = it },
-                placeholder = { Text("Catatan (mis. Kopi / Makan siang)", color = colors.textMuted, fontSize = 13.sp) },
+                placeholder = {
+                    Text(
+                        text = if (selectedEntryType == EntryType.INCOME) "Catatan (mis. Uang saku / Transfer masuk)" else "Catatan (mis. Kopi / Makan siang)",
+                        color = colors.textMuted,
+                        fontSize = 13.sp
+                    )
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
@@ -449,18 +548,34 @@ fun DashboardScreen(
             )
 
             Spacer(Modifier.height(12.dp))
+            val canSubmit = typedAmount > 0L && selectedCatId.isNotBlank() && !exceedsCategoryBudget && !exceedsTotalBudget
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(colors.surfaceHover)
-                    .border(1.dp, colors.borderStrong, RoundedCornerShape(14.dp))
+                    .background(
+                        when {
+                            !canSubmit -> colors.surface
+                            selectedEntryType == EntryType.INCOME -> colors.success.copy(alpha = 0.2f)
+                            else -> colors.surfaceHover
+                        }
+                    )
+                    .border(
+                        1.dp,
+                        when {
+                            !canSubmit -> colors.border
+                            selectedEntryType == EntryType.INCOME -> colors.success.copy(alpha = 0.5f)
+                            else -> colors.borderStrong
+                        },
+                        RoundedCornerShape(14.dp)
+                    )
                     .clickable {
-                        val amt = parseDigitsToLong(amountInput)
-                        if (amt > 0L && selectedCatId.isNotBlank()) {
-                            onAddExpense(selectedCatId, amt, noteInput.trim())
-                            amountInput = ""
-                            noteInput = ""
+                        if (typedAmount > 0L && selectedCatId.isNotBlank()) {
+                            val ok = onAddTransaction(selectedCatId, typedAmount, noteInput.trim(), selectedEntryType)
+                            if (ok) {
+                                amountInput = ""
+                                noteInput = ""
+                            }
                         }
                     }
                     .padding(vertical = 12.dp),
@@ -470,13 +585,21 @@ fun DashboardScreen(
                     Icon(
                         imageVector = AvIcons.Check,
                         contentDescription = null,
-                        tint = colors.textPrimary,
+                        tint = when {
+                            !canSubmit -> colors.textMuted
+                            selectedEntryType == EntryType.INCOME -> colors.success
+                            else -> colors.textPrimary
+                        },
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Simpan",
-                        color = colors.textPrimary,
+                        text = if (selectedEntryType == EntryType.INCOME) "Simpan Pemasukan (+)" else "Simpan Pengeluaran",
+                        color = when {
+                            !canSubmit -> colors.textMuted
+                            selectedEntryType == EntryType.INCOME -> colors.success
+                            else -> colors.textPrimary
+                        },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -484,7 +607,7 @@ fun DashboardScreen(
             }
         }
 
-        // 6. Bento Card — Riwayat Transaksi
+        // 6. Bento Card — Riwayat Transaksi (Pengeluaran & Pemasukan)
         GlassPanel(modifier = Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
@@ -505,7 +628,7 @@ fun DashboardScreen(
 
             if (expenses.isEmpty()) {
                 Text(
-                    text = "Belum ada pengeluaran tercatat di periode ini.",
+                    text = "Belum ada transaksi tercatat di periode ini.",
                     color = colors.textMuted,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 12.dp)
@@ -513,6 +636,7 @@ fun DashboardScreen(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     expenses.take(30).forEach { exp ->
+                        val isIncome = exp.entryType == EntryType.INCOME
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -533,16 +657,28 @@ fun DashboardScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (exp.isAutoCaptured) {
+                                    if (isIncome) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Masuk",
+                                            color = colors.success,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(colors.success.copy(alpha = 0.14f))
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    } else if (exp.isAutoCaptured) {
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = exp.sourceApp,
-                                            color = colors.success,
+                                            color = colors.textSecondary,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
-                                                .background(colors.success.copy(alpha = 0.14f))
+                                                .background(colors.surfaceHover)
                                                 .padding(horizontal = 5.dp, vertical = 1.dp)
                                         )
                                     }
@@ -556,8 +692,8 @@ fun DashboardScreen(
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "-${AvMoneyRepository.formatRupiah(exp.amount)}",
-                                    color = colors.textPrimary,
+                                    text = if (isIncome) "+${AvMoneyRepository.formatRupiah(exp.amount)}" else "-${AvMoneyRepository.formatRupiah(exp.amount)}",
+                                    color = if (isIncome) colors.success else colors.textPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )

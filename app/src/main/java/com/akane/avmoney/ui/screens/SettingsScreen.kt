@@ -212,6 +212,18 @@ fun SettingsScreen(
                         )
                     }
                 )
+                SimButton(
+                    title = "Simulasi Pemasukan / Dana Masuk (Rp 250.000)",
+                    subtitle = "BCA mobile → Dana Masuk → Pilih Kategori di Ruang Tunggu",
+                    onClick = {
+                        onSimulateNotification(
+                            "BCA mobile",
+                            "com.bca",
+                            "Dana Masuk Berhasil",
+                            "Dana masuk dari Transfer BCA sebesar Rp 250.000 telah diterima."
+                        )
+                    }
+                )
             }
         }
 

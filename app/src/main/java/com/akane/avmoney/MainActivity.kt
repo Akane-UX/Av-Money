@@ -302,21 +302,29 @@ private fun AvMoneyRoot(
                         isListenerEnabled = isListenerEnabled,
                         onOpenWaitingRoom = { currentScreen = AvScreen.WAITING_ROOM },
                         onOpenNotificationAccess = { PermissionUtils.openNotificationListenerSettings(context) },
-                        onAddExpense = { catId, amount, note -> repo.addManualExpense(catId, amount, note) },
+                        onAddTransaction = { catId, amount, note, entryType ->
+                            repo.addManualTransaction(catId, amount, note, entryType)
+                        },
                         onDeleteExpense = { id -> repo.deleteExpense(id) }
                     )
 
                     AvScreen.WAITING_ROOM -> WaitingRoomScreen(
                         pendingList = pendingList,
                         categories = categories,
-                        onConfirm = { pendingId, catId, note, remember ->
-                            repo.confirmPendingTransaction(
+                        expenses = expenses,
+                        totalRemaining = repo.getTotalRemaining(config, expenses).coerceAtLeast(0L),
+                        onConfirm = { pendingId, catId, note, remember, entryType ->
+                            val ok = repo.confirmPendingTransaction(
                                 pendingId = pendingId,
                                 categoryId = catId,
                                 customNote = note,
-                                rememberMerchant = remember
+                                rememberMerchant = remember,
+                                entryType = entryType
                             )
-                            WaitingRoomNotifier.cancel(context, pendingId)
+                            if (ok) {
+                                WaitingRoomNotifier.cancel(context, pendingId)
+                            }
+                            ok
                         },
                         onDismiss = { pendingId ->
                             repo.dismissPendingTransaction(pendingId)
@@ -336,6 +344,14 @@ private fun AvMoneyRoot(
                                 "com.bca.mybca.omni.android",
                                 "Top Up Berhasil",
                                 "Top Up OVO sebesar Rp 150.000 telah berhasil dari rekening BCA."
+                            )
+                        },
+                        onSimulateIncome = {
+                            triggerSimulation(
+                                "BCA mobile",
+                                "com.bca",
+                                "Dana Masuk Berhasil",
+                                "Dana masuk dari Transfer BCA sebesar Rp 250.000 telah diterima."
                             )
                         }
                     )

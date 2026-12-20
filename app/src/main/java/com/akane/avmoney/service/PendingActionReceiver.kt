@@ -15,12 +15,14 @@ class PendingActionReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_CONFIRM_PENDING -> {
                 val categoryId = intent.getStringExtra(EXTRA_CATEGORY_ID) ?: return
-                repo.confirmPendingTransaction(
+                val ok = repo.confirmPendingTransaction(
                     pendingId = pendingId,
                     categoryId = categoryId,
                     rememberMerchant = false
                 )
-                WaitingRoomNotifier.cancel(context, pendingId)
+                if (ok) {
+                    WaitingRoomNotifier.cancel(context, pendingId)
+                }
             }
             ACTION_DISMISS_PENDING -> {
                 repo.dismissPendingTransaction(pendingId)

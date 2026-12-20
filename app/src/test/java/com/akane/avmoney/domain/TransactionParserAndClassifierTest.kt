@@ -121,4 +121,26 @@ class TransactionParserAndClassifierTest {
         assertEquals("cat_makan", result.suggestedCategoryId)
         assertEquals(ClassificationConfidence.HIGH, result.confidence)
     }
+
+    @Test
+    fun parsesIncomingTransferAsIncomeForWaitingRoom() {
+        val parsed = TransactionParser.parse(
+            title = "Dana Masuk Berhasil",
+            text = "Dana masuk dari Transfer BCA sebesar Rp 250.000 telah diterima.",
+            sourceAppName = "BCA mobile"
+        )
+        assertNotNull(parsed)
+        assertEquals(250_000L, parsed!!.amount)
+        assertEquals(TransactionType.INCOME, parsed.type)
+
+        val result = CategoryClassifier.classify(
+            parsed = parsed,
+            rawTitle = "Dana Masuk Berhasil",
+            rawText = "Dana masuk dari Transfer BCA sebesar Rp 250.000 telah diterima.",
+            categories = PresetData.PRESET_CATEGORIES,
+            learnedRules = emptyList()
+        )
+        assertNull(result.suggestedCategoryId)
+        assertEquals(ClassificationConfidence.AMBIGUOUS, result.confidence)
+    }
 }
